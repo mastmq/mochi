@@ -13,6 +13,7 @@ We depend on this library, so we carry the patches we need here rather than wait
 | Change | Upstream |
 | --- | --- |
 | `Clients.GetByListener` no longer takes the read lock recursively | [#488](https://github.com/mochi-mqtt/server/issues/488), fixed identically in [#489](https://github.com/mochi-mqtt/server/pull/489) |
+| `Inflight.NextImmediate` no longer takes the read lock recursively | not reported upstream; the same defect as #488 in another type |
 | A peer that hangs up before sending a packet logs at debug, not warn, and the record has a message | not reported upstream |
 | The accept loops no longer assign to a shared `err` from inside their goroutines | not reported upstream |
 | A client that sets Request Problem Information to 0 still receives the user properties of a PUBLISH | not reported upstream |
@@ -31,6 +32,8 @@ Nothing else. Every other line is upstream's, and the intent is to keep it that 
 In practice the trigger is a client connecting while the server is shutting down: `Server.Close` reaches `GetByListener` through `closeListenerClients`, and `attachClient` reaches `Clients.Delete` for a client id that is already known. We found it as an intermittently hanging test suite, but the production shape is worse — a pod told to terminate never exits, and is eventually SIGKILLed with every connection dropped uncleanly.
 
 `clients_deadlock_test.go` drives the race directly. Against unpatched code it wedges and fails on its 20-second deadline; patched it finishes in well under a second.
+
+`Inflight.NextImmediate` had the same shape: it held the read lock and called `GetAll`, which takes it again. The writer there is the client's own traffic — a PUBACK or PUBCOMP deleting from the inflight map, or a new QoS 1 or 2 delivery setting into it — and the server reaches `NextImmediate` when a client's send quota is exhausted, so a busy client with a full quota is the one exposed. It now calls an unlocked `getAll`, and `GetAll` takes the lock and delegates to it. `inflight_deadlock_test.go` wedges unpatched and passes patched, the same way.
 
 ### The health-check warnings
 
