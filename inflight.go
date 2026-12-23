@@ -74,7 +74,13 @@ func (i *Inflight) Clone() *Inflight {
 func (i *Inflight) GetAll(immediate bool) []packets.Packet {
 	i.RLock()
 	defer i.RUnlock()
+	return i.getAll(immediate)
+}
 
+// getAll is GetAll for a caller that already holds the lock. Taking RLock a
+// second time from inside a read lock deadlocks against a writer that queues
+// between the two, because sync.RWMutex blocks new readers behind it.
+func (i *Inflight) getAll(immediate bool) []packets.Packet {
 	m := []packets.Packet{}
 	for _, v := range i.internal {
 		if !immediate || (immediate && v.Expiry < 0) {
@@ -96,7 +102,7 @@ func (i *Inflight) NextImmediate() (packets.Packet, bool) {
 	i.RLock()
 	defer i.RUnlock()
 
-	m := i.GetAll(true)
+	m := i.getAll(true)
 	if len(m) > 0 {
 		return m[0], true
 	}
